@@ -1,4 +1,4 @@
-# RAG Knowledge & Workflow Assistant Agent
+# RAG Assistant Agent
 
 End-to-end Agentic RAG application built with **Python, LangChain, ChromaDB, FastAPI, SQLite, and React.js (Vite)**.
 
