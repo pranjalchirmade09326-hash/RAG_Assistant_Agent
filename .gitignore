@@ -8,6 +8,8 @@ __pycache__/
 *.db
 *.sqlite
 *.sqlite3
+backend/chroma_db/
+backend/uploads/
 
 # Node / Frontend
 node_modules/

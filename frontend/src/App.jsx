@@ -10,22 +10,42 @@ export default function App() {
   const [uploadStatus, setUploadStatus] = useState('');
   const chatEndRef = useRef(null);
 
+  const parseJsonSafe = async (res) => {
+    const text = await res.text();
+    if (!text) return {};
+    try {
+      return JSON.parse(text);
+    } catch {
+      return { detail: text };
+    }
+  };
+
   const fetchSessions = async () => {
-    const res = await fetch('/api/sessions');
-    const data = await res.json();
-    setSessions(data.sessions || []);
+    try {
+      const res = await fetch('/api/sessions');
+      if (!res.ok) return;
+      const data = await parseJsonSafe(res);
+      setSessions(data.sessions || []);
+    } catch {
+      // ignore initial load errors if backend is still starting
+    }
   };
 
   const fetchTickets = async () => {
-    const res = await fetch('/api/tickets');
-    const data = await res.json();
-    setTickets(data.tickets || []);
+    try {
+      const res = await fetch('/api/tickets');
+      if (!res.ok) return;
+      const data = await parseJsonSafe(res);
+      setTickets(data.tickets || []);
+    } catch {
+      // ignore initial load errors if backend is still starting
+    }
   };
 
   const loadSession = async (id) => {
     setSessionId(id);
     const res = await fetch(`/api/sessions/${id}/messages`);
-    const data = await res.json();
+    const data = await parseJsonSafe(res);
     setMessages(data.messages || []);
   };
 
@@ -52,8 +72,8 @@ export default function App() {
 
     try {
       const res = await fetch('/api/upload', { method: 'POST', body: formData });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Upload failed');
+      const data = await parseJsonSafe(res);
+      if (!res.ok) throw new Error(data.detail || `Upload failed (HTTP ${res.status}). Is the backend running?`);
       setUploadStatus(`✓ ${data.message}`);
     } catch (err) {
       setUploadStatus(`✕ ${err.message}`);
@@ -76,8 +96,8 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: trimmed, session_id: sessionId }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Request failed');
+      const data = await parseJsonSafe(res);
+      if (!res.ok) throw new Error(data.detail || `Request failed (HTTP ${res.status}). Is the backend running?`);
 
       setSessionId(data.session_id);
       setMessages((prev) => [

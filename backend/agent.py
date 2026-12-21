@@ -1,10 +1,10 @@
 import os
 from typing import Dict, Any, List
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 from langchain_core.tools import tool
-from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.messages import HumanMessage, AIMessage
-from langchain.agents import create_tool_calling_agent, AgentExecutor
+from langchain.agents import create_agent
 
 from rag_engine import retrieve_context
 from database import create_ticket, get_session_messages
@@ -21,7 +21,7 @@ Guidelines:
 """
 
 
-def build_agent_executor(session_id: str, drafted_tickets_tracker: List[Dict], sources_tracker: List[str]) -> AgentExecutor:
+def build_agent(session_id: str, drafted_tickets_tracker: List[Dict], sources_tracker: List[str]):
     @tool
     def search_knowledge_base(query: str) -> str:
         """Search the uploaded document knowledge base using semantic vector similarity."""
@@ -60,42 +60,58 @@ def build_agent_executor(session_id: str, drafted_tickets_tracker: List[Dict], s
             f"Status: {ticket['status']}"
         )
 
-    model_name = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-    llm = ChatOpenAI(model=model_name, temperature=0)
-
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", SYSTEM_PROMPT),
-        MessagesPlaceholder(variable_name="chat_history"),
-        ("human", "{input}"),
-        MessagesPlaceholder(variable_name="agent_scratchpad"),
-    ])
+    provider = os.getenv("LLM_PROVIDER", "gemini").lower()
+    if provider == "openai":
+        model_name = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        llm = ChatOpenAI(model=model_name, temperature=0)
+    else:
+        api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+        llm = ChatGoogleGenerativeAI(model=model_name, temperature=0, google_api_key=api_key)
 
     tools = [search_knowledge_base, draft_support_ticket]
-    agent = create_tool_calling_agent(llm, tools, prompt)
-    return AgentExecutor(agent=agent, tools=tools, verbose=False, max_iterations=4)
+    return create_agent(model=llm, tools=tools, system_prompt=SYSTEM_PROMPT)
+
+
+def _extract_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and item.get("type") == "text":
+                parts.append(item.get("text", ""))
+        return "\n".join(p for p in parts if p)
+    return str(content or "")
 
 
 async def run_agent_chat(session_id: str, user_message: str) -> Dict[str, Any]:
     history_rows = get_session_messages(session_id)
-    chat_history = []
+    messages = []
     # Keep last 12 messages for clean context window
     for row in history_rows[-12:]:
         if row["role"] == "user":
-            chat_history.append(HumanMessage(content=row["content"]))
+            messages.append(HumanMessage(content=row["content"]))
         elif row["role"] == "assistant":
-            chat_history.append(AIMessage(content=row["content"]))
+            messages.append(AIMessage(content=row["content"]))
+    messages.append(HumanMessage(content=user_message))
 
     drafted_tickets: List[Dict] = []
     sources: List[str] = []
 
-    executor = build_agent_executor(session_id, drafted_tickets, sources)
-    result = await executor.ainvoke({
-        "input": user_message,
-        "chat_history": chat_history,
-    })
+    agent = build_agent(session_id, drafted_tickets, sources)
+    result = await agent.ainvoke(
+        {"messages": messages},
+        config={"recursion_limit": 10},
+    )
+
+    output_messages = result.get("messages", [])
+    answer = _extract_text(output_messages[-1].content) if output_messages else ""
 
     return {
-        "answer": result.get("output", ""),
+        "answer": answer,
         "sources": sources,
         "drafted_tickets": drafted_tickets,
     }

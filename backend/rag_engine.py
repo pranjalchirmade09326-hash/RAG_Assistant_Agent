@@ -1,7 +1,9 @@
+import os
 from pathlib import Path
 from typing import List, Tuple
 from langchain_community.document_loaders import PyPDFLoader, TextLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_openai import OpenAIEmbeddings
 from langchain_chroma import Chroma
 
@@ -11,9 +13,18 @@ UPLOAD_DIR.mkdir(exist_ok=True)
 
 
 def get_vectorstore() -> Chroma:
-    embeddings = OpenAIEmbeddings()
+    provider = os.getenv("LLM_PROVIDER", "gemini").lower()
+    if provider == "openai":
+        embeddings = OpenAIEmbeddings()
+        collection_name = "knowledge_base"
+    else:
+        api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        emb_model = os.getenv("GEMINI_EMBEDDING_MODEL", "models/gemini-embedding-001")
+        embeddings = GoogleGenerativeAIEmbeddings(model=emb_model, google_api_key=api_key)
+        collection_name = "knowledge_base_gemini"
+
     return Chroma(
-        collection_name="knowledge_base",
+        collection_name=collection_name,
         embedding_function=embeddings,
         persist_directory=CHROMA_DIR,
     )
